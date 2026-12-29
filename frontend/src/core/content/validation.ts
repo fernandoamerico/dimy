@@ -1,5 +1,7 @@
 export function validateDocumentData(collection: any, data: any) {
-  const validData: Record<string, any> = {};
+  // Parte dos dados atuais: campos gravados por importadores e integrações
+  // não podem sumir quando alguém salva pelo painel.
+  const validData: Record<string, any> = { ...data };
   
   if (!collection) {
     return { success: false, error: 'Coleção inválida.' };
@@ -28,14 +30,6 @@ export function validateDocumentData(collection: any, data: any) {
       } else {
         validData[field.name] = typeof value === 'object' ? value : String(value);
       }
-    }
-  }
-
-  // Keep all system fields (starting with _)
-  const baseFields = ['title', 'slug', 'status', 'cover', 'seo', 'css', 'customCss'];
-  for (const key in data) {
-    if (key.startsWith('_') || baseFields.includes(key)) {
-      validData[key] = data[key];
     }
   }
 
