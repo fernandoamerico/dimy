@@ -32,7 +32,7 @@ export function validateDocumentData(collection: any, data: any) {
   }
 
   // Keep all system fields (starting with _)
-  const baseFields = ['title', 'slug', 'status', 'cover', 'seo'];
+  const baseFields = ['title', 'slug', 'status', 'cover', 'seo', 'css', 'customCss'];
   for (const key in data) {
     if (key.startsWith('_') || baseFields.includes(key)) {
       validData[key] = data[key];
