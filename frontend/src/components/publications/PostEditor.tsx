@@ -42,7 +42,7 @@ export function PostEditor({
   const [slug, setSlug] = useState(formData._slug ? slugify(formData._slug) : (formData._title ? slugify(formData._title) : ''));
   const [isSlugManuallyEdited, setIsSlugManuallyEdited] = useState(Boolean(formData._slug));
   const [status, setStatus] = useState<'draft' | 'published'>(formData._status || 'draft');
-  const [publishDate, setPublishDate] = useState(formData._publishDate || new Date().toISOString().split('T')[0]);
+  const [publishDate, setPublishDate] = useState(formData._publishDate || new Date().toLocaleDateString('sv-SE'));
   const [author, setAuthor] = useState(formData._author || '');
   const [summary, setSummary] = useState(formData._summary || '');
   const [priority, setPriority] = useState<number | ''>(formData._priority ?? '');
