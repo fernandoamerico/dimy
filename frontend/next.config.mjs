@@ -1,11 +1,5 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
   reactStrictMode: true,
   output: process.env.BUILD_FOR_GO === 'true' ? 'export' : undefined,
   trailingSlash: true, // Fix routing for Go http.FileServer

@@ -12,7 +12,7 @@ func RunMigrations(db *sql.DB, driver string) error {
 	// For now, we will write standard SQL that works reasonably well on both.
 	// Note: Postgres uses UUID or VARCHAR instead of TEXT for IDs in typical setups,
 	// but TEXT works perfectly fine in Postgres as well.
-	
+
 	var dataColumnType = "TEXT" // fallback for SQLite
 	if driver == "pgx" {
 		dataColumnType = "JSONB"
@@ -97,7 +97,7 @@ func RunMigrations(db *sql.DB, driver string) error {
 			return fmt.Errorf("migration failed for query: %s | error: %w", q, err)
 		}
 	}
-	
+
 	// Add column metadata for existing tables (ignore error if column already exists)
 	db.Exec(`ALTER TABLE schema_collections ADD COLUMN metadata TEXT;`)
 	db.Exec(`ALTER TABLE schema_fields ADD COLUMN options TEXT;`)

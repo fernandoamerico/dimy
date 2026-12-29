@@ -7,14 +7,16 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/joho/godotenv"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/joho/godotenv"
 	_ "modernc.org/sqlite"
 )
 
 var (
 	Instance *sql.DB
 	once     sync.Once
+	// Postgres reports which SQL dialect the current connection speaks.
+	Postgres bool
 )
 
 // Connect initializes the database connection.
@@ -30,7 +32,7 @@ func connectInternal() error {
 	godotenv.Load() // Load .env file if it exists
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "file:./dev.db?_journal=WAL&_busy_timeout=5000"
+		dbURL = "file:./dev.db"
 	}
 
 	var driverName string
@@ -39,23 +41,19 @@ func connectInternal() error {
 		driverName = "pgx"
 	} else {
 		driverName = "sqlite"
-		// Ensure WAL mode and busy timeout are set for SQLite by default
-		if !strings.Contains(dbURL, "?") && strings.HasPrefix(dbURL, "file:") {
-			dbURL += "?_journal=WAL&_busy_timeout=5000"
+		sep := "?"
+		if strings.Contains(dbURL, "?") {
+			sep = "&"
 		}
+		dbURL += sep + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	}
+
+	Postgres = driverName == "pgx"
 
 	var err error
 	Instance, err = sql.Open(driverName, dbURL)
 	if err != nil {
 		return fmt.Errorf("failed to open database: %w", err)
-	}
-
-	if driverName == "sqlite" {
-		_, err = Instance.Exec("PRAGMA foreign_keys = ON;")
-		if err != nil {
-			return fmt.Errorf("failed to enable foreign keys: %w", err)
-		}
 	}
 
 	if errPing := Instance.Ping(); errPing != nil {

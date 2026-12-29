@@ -2,8 +2,11 @@ node_modules/
 .next/
 .env
 
-/src/generated/prisma
 *.db
 frontend/out/
-dimy
+/dimy
+/main
+/dimy_server
 dev.db*
+frontend/tsconfig.tsbuildinfo
+frontend/public/uploads/

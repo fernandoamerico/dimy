@@ -5,6 +5,7 @@
 
 # Go output
 /dimy
+frontend/public/uploads/
 *.exe
 *.test
 *.prof

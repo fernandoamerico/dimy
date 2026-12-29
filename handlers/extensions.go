@@ -1,14 +1,12 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
-	"time"
+	"strings"
 
 	"github.com/fernandoamerico/dimy/db"
 	"github.com/fernandoamerico/dimy/models"
-	"strings"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -16,7 +14,7 @@ import (
 func GetExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 	rows, err := db.Instance.Query("SELECT id, enabled, installed_at, updated_at FROM extensions")
 	if err != nil {
-		http.Error(w, "Erro ao buscar extensões: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Erro ao buscar extensões", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -32,10 +30,8 @@ func GetExtensionsHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		t, _ := time.Parse("2006-01-02 15:04:05", installedAt)
-		ext.InstalledAt = t
-		t2, _ := time.Parse("2006-01-02 15:04:05", updatedAt)
-		ext.UpdatedAt = t2
+		ext.InstalledAt = parseDate(installedAt)
+		ext.UpdatedAt = parseDate(updatedAt)
 
 		extensions = append(extensions, ext)
 	}
@@ -70,11 +66,11 @@ func InstallExtensionHandler(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 		// Verify if it's unique constraint violation
-		if strings.Contains(err.Error(), "UNIQUE constraint failed: extensions.id") {
+		if isUniqueViolation(err) {
 			http.Error(w, "Extensão já está instalada", http.StatusConflict)
 			return
 		}
-		http.Error(w, "Erro ao instalar extensão: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Erro ao instalar extensão", http.StatusInternalServerError)
 		return
 	}
 
@@ -153,20 +149,14 @@ func UninstallExtensionHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify Admin Password
-	var adminPassword string
-	err := db.Instance.QueryRow("SELECT password FROM users WHERE role = 'admin' LIMIT 1").Scan(&adminPassword)
+	// Confirm with the password of whoever is logged in.
+	var password string
+	err := db.Instance.QueryRow("SELECT password FROM users WHERE id = $1", r.Context().Value("user_id")).Scan(&password)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			http.Error(w, "Administrador não encontrado", http.StatusInternalServerError)
-		} else {
-			http.Error(w, "Erro ao buscar administrador", http.StatusInternalServerError)
-		}
+		http.Error(w, "Apenas usuários do painel podem remover extensões", http.StatusForbidden)
 		return
 	}
-
-	err = bcrypt.CompareHashAndPassword([]byte(adminPassword), []byte(payload.Password))
-	if err != nil {
+	if bcrypt.CompareHashAndPassword([]byte(password), []byte(payload.Password)) != nil {
 		http.Error(w, "Senha incorreta", http.StatusUnauthorized)
 		return
 	}
@@ -179,4 +169,10 @@ func UninstallExtensionHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true})
+}
+
+// isUniqueViolation matches both SQLite and PostgreSQL duplicate key errors.
+func isUniqueViolation(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "duplicate key")
 }

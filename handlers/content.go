@@ -3,9 +3,9 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/fernandoamerico/dimy/db"
 	"github.com/fernandoamerico/dimy/models"
@@ -42,16 +42,14 @@ func GetCollectionBySlugHandler(w http.ResponseWriter, r *http.Request) {
 	if metadata.Valid {
 		col.Metadata = &metadata.String
 	}
-	
+
 	status, msg := checkCollectionAccess(r, metadata)
 	if status != 0 {
 		http.Error(w, msg, status)
 		return
 	}
-	t, _ := time.Parse("2006-01-02 15:04:05", createdAt)
-	col.CreatedAt = t
-	t2, _ := time.Parse("2006-01-02 15:04:05", updatedAt)
-	col.UpdatedAt = t2
+	col.CreatedAt = parseDate(createdAt)
+	col.UpdatedAt = parseDate(updatedAt)
 
 	col.Fields = fetchSchemaFields(col.ID)
 
@@ -80,29 +78,26 @@ func GetDocumentsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	limitStr := r.URL.Query().Get("limit")
-	pageStr := r.URL.Query().Get("page")
+	where, orderBy, args, err := documentFilter(r.URL.Query(), collectionID, GetUserRole(r))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
-	query := "SELECT id, collection_id, data, created_at, updated_at FROM documents WHERE collection_id = $1 ORDER BY created_at DESC"
-	args := []interface{}{collectionID}
+	var total int
+	if err := db.Instance.QueryRow("SELECT COUNT(*) FROM documents WHERE "+where, args...).Scan(&total); err != nil {
+		http.Error(w, "Erro ao buscar documentos", http.StatusInternalServerError)
+		return
+	}
 
-	if limitStr != "" {
-		limit, _ := strconv.Atoi(limitStr)
-		if limit > 0 {
-			if pageStr != "" {
-				page, _ := strconv.Atoi(pageStr)
-				if page > 0 {
-					offset := (page - 1) * limit
-					query += " LIMIT $2 OFFSET $3"
-					args = append(args, limit, offset)
-				} else {
-					query += " LIMIT $2"
-					args = append(args, limit)
-				}
-			} else {
-				query += " LIMIT $2"
-				args = append(args, limit)
-			}
+	query := "SELECT id, collection_id, data, created_at, updated_at FROM documents WHERE " + where + " ORDER BY " + orderBy
+
+	if limit, _ := strconv.Atoi(r.URL.Query().Get("limit")); limit > 0 {
+		args = append(args, limit)
+		query += fmt.Sprintf(" LIMIT $%d", len(args))
+		if page, _ := strconv.Atoi(r.URL.Query().Get("page")); page > 1 {
+			args = append(args, (page-1)*limit)
+			query += fmt.Sprintf(" OFFSET $%d", len(args))
 		}
 	}
 
@@ -139,6 +134,7 @@ func GetDocumentsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
 	json.NewEncoder(w).Encode(documents)
 }
 
@@ -154,7 +150,12 @@ func GetDocumentHandler(w http.ResponseWriter, r *http.Request) {
 	var createdAt, updatedAt string
 	var collectionMetadata sql.NullString
 
-	err := db.Instance.QueryRow("SELECT d.id, d.collection_id, d.data, d.created_at, d.updated_at, c.metadata FROM documents d JOIN schema_collections c ON d.collection_id = c.id WHERE d.id = $1", id).
+	query := "SELECT d.id, d.collection_id, d.data, d.created_at, d.updated_at, c.metadata FROM documents d JOIN schema_collections c ON d.collection_id = c.id WHERE d.id = $1"
+	if !canSeeDrafts(GetUserRole(r)) {
+		query += " AND " + publishedOnly()
+	}
+
+	err := db.Instance.QueryRow(query, id).
 		Scan(&doc.ID, &doc.CollectionID, &doc.Data, &createdAt, &updatedAt, &collectionMetadata)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -199,8 +200,12 @@ func CreateDocumentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if payload.CollectionID == "" {
-		http.Error(w, "collectionId é obrigatório", http.StatusBadRequest)
+	if payload.CollectionID == "" || payload.Data == nil {
+		http.Error(w, "collectionId e data são obrigatórios", http.StatusBadRequest)
+		return
+	}
+	if !collectionExists(payload.CollectionID) {
+		http.Error(w, "Coleção não encontrada", http.StatusBadRequest)
 		return
 	}
 
@@ -234,29 +239,35 @@ func UpdateDocumentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if payload.Data == nil {
+		http.Error(w, "data é obrigatório", http.StatusBadRequest)
+		return
+	}
+	if payload.CollectionID != "" && !collectionExists(payload.CollectionID) {
+		http.Error(w, "Coleção não encontrada", http.StatusBadRequest)
+		return
+	}
 	dataBytes, _ := json.Marshal(payload.Data)
 
-	if payload.CollectionID != "" {
-		_, err := db.Instance.Exec(
-			"UPDATE documents SET collection_id = $1, data = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3",
-			payload.CollectionID, string(dataBytes), id,
-		)
-		if err != nil {
-			http.Error(w, "Erro ao atualizar documento com nova coleção", http.StatusInternalServerError)
-			return
-		}
-	} else {
-		_, err := db.Instance.Exec(
-			"UPDATE documents SET data = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
-			string(dataBytes), id,
-		)
-		if err != nil {
-			http.Error(w, "Erro ao atualizar documento", http.StatusInternalServerError)
-			return
-		}
+	res, err := db.Instance.Exec(
+		"UPDATE documents SET collection_id = COALESCE(NULLIF($1, ''), collection_id), data = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3",
+		payload.CollectionID, string(dataBytes), id,
+	)
+	if err != nil {
+		http.Error(w, "Erro ao atualizar documento", http.StatusInternalServerError)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		http.Error(w, "Documento não encontrado", http.StatusNotFound)
+		return
 	}
 
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true})
+}
+
+func collectionExists(id string) bool {
+	var found int
+	return db.Instance.QueryRow("SELECT 1 FROM schema_collections WHERE id = $1", id).Scan(&found) == nil
 }
 
 // DeleteDocumentHandler deletes a document
@@ -285,23 +296,23 @@ func checkCollectionAccess(r *http.Request, metadata sql.NullString) (int, strin
 	}
 
 	var meta struct {
-		IsActive *bool `json:"is_active"`
-		IsPublic *bool `json:"is_public"`
+		IsActive   *bool   `json:"is_active"`
+		IsPublic   *bool   `json:"is_public"`
 		Visibility *string `json:"visibility"`
 	}
-	
+
 	if err := json.Unmarshal([]byte(metadata.String), &meta); err == nil {
 		if meta.IsActive != nil && !*meta.IsActive {
 			return http.StatusNotFound, "Coleção desativada"
 		}
-		
+
 		isPublic := false
 		if meta.IsPublic != nil {
 			isPublic = *meta.IsPublic
 		} else if meta.Visibility != nil && *meta.Visibility == "public" {
 			isPublic = true
 		}
-		
+
 		if !isPublic && !IsAuthenticated(r) {
 			return http.StatusUnauthorized, "Autenticação necessária"
 		}
@@ -311,6 +322,6 @@ func checkCollectionAccess(r *http.Request, metadata sql.NullString) (int, strin
 			return http.StatusUnauthorized, "Autenticação necessária"
 		}
 	}
-	
+
 	return 0, ""
 }

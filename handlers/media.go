@@ -29,7 +29,7 @@ type MediaFile struct {
 func ListMediaHandler(w http.ResponseWriter, r *http.Request) {
 	search := r.URL.Query().Get("search")
 	mimeType := r.URL.Query().Get("mime_type")
-	
+
 	pageStr := r.URL.Query().Get("page")
 	limitStr := r.URL.Query().Get("limit")
 
@@ -149,8 +149,7 @@ func DeleteMediaHandler(w http.ResponseWriter, r *http.Request) {
 	err := db.Instance.QueryRow("SELECT url, filename FROM media_files WHERE id = $1", id).Scan(&url, &filename)
 	if err == nil {
 		if strings.HasPrefix(url, "/uploads/") {
-			localFilename := strings.TrimPrefix(url, "/uploads/")
-			os.Remove(filepath.Join("./frontend/public/uploads", localFilename))
+			os.Remove(filepath.Join(UploadDir(), filepath.Base(url)))
 		} else {
 			DeleteFromSupabase(filename)
 			DeleteFromR2(r.Context(), filename)

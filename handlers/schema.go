@@ -4,25 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"time"
+	"strings"
 
 	"github.com/fernandoamerico/dimy/db"
 	"github.com/fernandoamerico/dimy/models"
 	"github.com/google/uuid"
 )
-
-func parseTime(timeStr string) time.Time {
-	if t, err := time.Parse(time.RFC3339, timeStr); err == nil {
-		return t
-	}
-	if t, err := time.Parse("2006-01-02 15:04:05", timeStr); err == nil {
-		return t
-	}
-	if t, err := time.Parse("2006-01-02 15:04:05.999999999-07:00", timeStr); err == nil {
-		return t
-	}
-	return time.Time{}
-}
 
 // GetCollectionsHandler returns schema collections. Managers see all, others see only public.
 func GetCollectionsHandler(w http.ResponseWriter, r *http.Request) {
@@ -30,7 +17,7 @@ func GetCollectionsHandler(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := db.Instance.Query("SELECT id, name, slug, icon, metadata, created_at, updated_at FROM schema_collections ORDER BY created_at DESC")
 	if err != nil {
-		http.Error(w, "Erro ao buscar coleções: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Erro ao buscar coleções", http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
@@ -48,14 +35,14 @@ func GetCollectionsHandler(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&col.ID, &col.Name, &col.Slug, &icon, &metadata, &createdAt, &updatedAt); err != nil {
 			continue
 		}
-		
+
 		// Se não tem role definida (usuário não autenticado/público)
 		if role == "" {
 			isPublic := false
 			if metadata.Valid && metadata.String != "" {
 				var meta struct {
-					IsPublic *bool `json:"is_public"`
-					IsActive *bool `json:"is_active"`
+					IsPublic   *bool   `json:"is_public"`
+					IsActive   *bool   `json:"is_active"`
 					Visibility *string `json:"visibility"`
 				}
 				if err := json.Unmarshal([]byte(metadata.String), &meta); err == nil {
@@ -81,8 +68,8 @@ func GetCollectionsHandler(w http.ResponseWriter, r *http.Request) {
 			col.Metadata = &metadata.String
 		}
 
-		col.CreatedAt = parseTime(createdAt)
-		col.UpdatedAt = parseTime(updatedAt)
+		col.CreatedAt = parseDate(createdAt)
+		col.UpdatedAt = parseDate(updatedAt)
 
 		// Fetch fields
 		col.Fields = fetchSchemaFields(col.ID)
@@ -123,8 +110,8 @@ func GetCollectionByIdHandler(w http.ResponseWriter, r *http.Request) {
 	if metadata.Valid {
 		col.Metadata = &metadata.String
 	}
-	col.CreatedAt = parseTime(createdAt)
-	col.UpdatedAt = parseTime(updatedAt)
+	col.CreatedAt = parseDate(createdAt)
+	col.UpdatedAt = parseDate(updatedAt)
 
 	col.Fields = fetchSchemaFields(col.ID)
 
@@ -170,6 +157,11 @@ func CreateCollectionHandler(w http.ResponseWriter, r *http.Request) {
 	var payload CreateCollectionPayload
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "JSON inválido", http.StatusBadRequest)
+		return
+	}
+
+	if strings.TrimSpace(payload.Name) == "" || strings.TrimSpace(payload.Slug) == "" {
+		http.Error(w, "Nome e slug são obrigatórios", http.StatusBadRequest)
 		return
 	}
 
@@ -235,6 +227,11 @@ func UpdateCollectionHandler(w http.ResponseWriter, r *http.Request) {
 	var payload CreateCollectionPayload
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		http.Error(w, "JSON inválido", http.StatusBadRequest)
+		return
+	}
+
+	if strings.TrimSpace(payload.Name) == "" || strings.TrimSpace(payload.Slug) == "" {
+		http.Error(w, "Nome e slug são obrigatórios", http.StatusBadRequest)
 		return
 	}
 

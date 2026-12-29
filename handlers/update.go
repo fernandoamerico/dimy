@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 const repoName = "fernandoamerico/dimy"
+
+var githubClient = &http.Client{Timeout: 5 * time.Second}
 
 type GitHubRelease struct {
 	TagName     string `json:"tag_name"`
@@ -18,7 +21,7 @@ type GitHubRelease struct {
 // CheckUpdateHandler fetches the latest release info from GitHub
 func CheckUpdateHandler(w http.ResponseWriter, r *http.Request) {
 	url := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repoName)
-	resp, err := http.Get(url)
+	resp, err := githubClient.Get(url)
 	if err != nil {
 		http.Error(w, "Failed to check for updates", http.StatusInternalServerError)
 		return

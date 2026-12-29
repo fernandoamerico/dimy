@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1: Build the Next.js frontend
 # ==========================================
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 WORKDIR /app
 
 # Install dependencies needed for build
@@ -13,8 +13,7 @@ RUN cd frontend && npm ci
 
 # Copy remaining frontend files and build
 COPY frontend/ ./frontend/
-COPY prisma/ ./frontend/prisma/
-RUN cd frontend && npx prisma generate && BUILD_FOR_GO=true npm run build
+RUN cd frontend && BUILD_FOR_GO=true npm run build
 
 # ==========================================
 # Stage 2: Build the Go Backend
