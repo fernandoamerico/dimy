@@ -25,7 +25,7 @@ export function WysiwygEditor({ value, onChange, placeholder = 'Escreva seu text
     if (isSourceMode) return;
     const nextIndex = (alignIndex + 1) % alignments.length;
     setAlignIndex(nextIndex);
-    execCmd(alignments[nextIndex].cmd);
+    execCmd(alignments[nextIndex]!.cmd);
   };
   
   const [linkPopup, setLinkPopup] = useState<{
@@ -182,8 +182,8 @@ export function WysiwygEditor({ value, onChange, placeholder = 'Escreva seu text
 
         <div className="w-px h-5 bg-gray-300 dark:bg-neutral-700 mx-1"></div>
         
-        <button type="button" onClick={cycleAlignment} disabled={isSourceMode} className="p-1.5 hover:bg-gray-200 dark:hover:bg-neutral-800 rounded text-gray-700 dark:text-gray-300 transition-colors disabled:opacity-50" title={alignments[alignIndex].title}>
-          {alignments[alignIndex].icon}
+        <button type="button" onClick={cycleAlignment} disabled={isSourceMode} className="p-1.5 hover:bg-gray-200 dark:hover:bg-neutral-800 rounded text-gray-700 dark:text-gray-300 transition-colors disabled:opacity-50" title={alignments[alignIndex]!.title}>
+          {alignments[alignIndex]!.icon}
         </button>
 
         <div className="w-px h-5 bg-gray-300 dark:bg-neutral-700 mx-1"></div>

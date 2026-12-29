@@ -104,6 +104,36 @@ Para ambientes que não usam Docker, fornecemos binários pré-compilados e auto
 
 Veja as diretrizes completas de banco na documentação: `/.agents/rules/database-installation.md`
 
+## ⚙️ Variáveis de ambiente
+
+| Variável | Para quê |
+|---|---|
+| `SESSION_SECRET` | Chave que assina as sessões do painel. Defina em produção (`openssl rand -hex 32`). Sem ela, o servidor sorteia uma a cada início e todos precisam entrar de novo. |
+| `DATABASE_URL` | `postgres://…` para PostgreSQL. Vazio usa SQLite em `./dev.db` (precisa de volume). |
+| `ALLOWED_ORIGINS` | Origens que podem chamar a API **com cookies**, separadas por vírgula. As demais só leem sem credenciais. |
+| `UPLOAD_DIR` | Pasta dos uploads locais (padrão `./frontend/public/uploads`; no Docker, monte um volume). |
+| `UPLOAD_MAX_MB` | Tamanho máximo por arquivo (padrão 25). |
+| `PORT` | Porta HTTP (padrão 8080). |
+
+## 🔎 Consultando documentos
+
+`GET /api/content/documents?collectionId=<ID>` aceita, além de `limit` e `page`:
+
+- `slug=<slug>`
+- `where.<campo>=<valor>` (igualdade exata)
+- `sort=createdAt|updatedAt|publishDate|title` e `order=asc|desc`
+
+O total (sem paginação) vem no cabeçalho `X-Total-Count`. Rascunhos só aparecem para usuários do painel e chaves que não sejam de leitura (`read`).
+
+## 🧪 Testes
+
+```bash
+cd frontend && npm ci && BUILD_FOR_GO=true npm run build && cd ..
+go test ./...
+# PostgreSQL: o schema public desse banco é APAGADO
+TEST_DATABASE_URL=postgres://… go test ./...
+```
+
 ## 🤝 Contribuindo
 Toda ajuda para tornar o Dimy o CMS em Go mais rápido e extensível do mercado é bem-vinda!
 

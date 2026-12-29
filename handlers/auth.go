@@ -1,29 +1,55 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/fernandoamerico/dimy/db"
 	"github.com/fernandoamerico/dimy/models"
 )
 
-var jwtSecretKey = []byte(getJWTSecret())
+const defaultSecret = "dimy-super-secret-key-change-me"
 
-func getJWTSecret() string {
-	secret := os.Getenv("SESSION_SECRET")
-	if secret == "" {
-		return "dimy-super-secret-key-change-me"
+// jwtSecret is read on first use, after db.Connect has loaded .env. Without a
+// real SESSION_SECRET a random per-process key is used, never a public one.
+var jwtSecret = sync.OnceValue(func() []byte {
+	if secret := os.Getenv("SESSION_SECRET"); secret != "" && secret != defaultSecret {
+		return []byte(secret)
 	}
-	return secret
+	log.Println("WARNING: SESSION_SECRET is not set. Using a random key: sessions end when the server restarts.")
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		panic(err)
+	}
+	return key
+})
+
+// sessionCookie builds the session cookie; maxAge < 0 clears it.
+func sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     "dimy_session",
+		Value:    value,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   os.Getenv("NODE_ENV") == "production" || r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteLaxMode,
+		Path:     "/",
+	}
 }
+
+const sessionSeconds = 7 * 24 * 60 * 60
 
 // Claims defines the JWT claims structure
 type Claims struct {
@@ -43,7 +69,7 @@ func GenerateJWT(userID string) (string, error) {
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(jwtSecretKey)
+	return token.SignedString(jwtSecret())
 }
 
 // SetupHandler handles the initial admin creation
@@ -76,8 +102,6 @@ func SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-
-
 	// 1. Verify if system is already set up (user count > 0)
 	var count int
 	err := db.Instance.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
@@ -98,7 +122,7 @@ func SetupHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 3. Save admin user
-	userID := "usr_" + time.Now().UTC().Format("20060102150405")
+	userID := "usr_" + uuid.NewString()
 	_, err = db.Instance.Exec(
 		"INSERT INTO users (id, name, email, password, role, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
 		userID, payload.Name, payload.Email, string(hashedPassword), "admin",
@@ -125,15 +149,7 @@ func SetupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "dimy_session",
-		Value:    token,
-		Expires:  time.Now().Add(7 * 24 * time.Hour),
-		HttpOnly: true,
-		Secure:   os.Getenv("NODE_ENV") == "production",
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-	})
+	http.SetCookie(w, sessionCookie(r, token, sessionSeconds))
 
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Setup concluído com sucesso"})
@@ -151,10 +167,16 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	attemptKey := clientIP(r) + "|" + strings.ToLower(payload.Email)
+	if loginBlocked(attemptKey) {
+		http.Error(w, "Muitas tentativas. Aguarde 15 minutos.", http.StatusTooManyRequests)
+		return
+	}
+
 	var user models.User
 	err := db.Instance.QueryRow("SELECT id, name, email, password, role FROM users WHERE email = $1", payload.Email).
 		Scan(&user.ID, &user.Name, &user.Email, &user.Password, &user.Role)
-		
+
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "Credenciais inválidas", http.StatusUnauthorized)
@@ -171,6 +193,8 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	loginSucceeded(attemptKey)
+
 	// Generate Session JWT
 	token, err := GenerateJWT(user.ID)
 	if err != nil {
@@ -178,15 +202,7 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     "dimy_session",
-		Value:    token,
-		Expires:  time.Now().Add(7 * 24 * time.Hour),
-		HttpOnly: true,
-		Secure:   os.Getenv("NODE_ENV") == "production",
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-	})
+	http.SetCookie(w, sessionCookie(r, token, sessionSeconds))
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Login bem-sucedido"})
@@ -194,17 +210,8 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 // LogoutHandler clears the session cookie
 func LogoutHandler(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     "dimy_session",
-		Value:    "",
-		Expires:  time.Unix(0, 0),
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   os.Getenv("NODE_ENV") == "production",
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-	})
-	
+	http.SetCookie(w, sessionCookie(r, "", -1))
+
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]string{"message": "Sessão encerrada"})
 }
@@ -216,11 +223,11 @@ func MeHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Não autorizado", http.StatusUnauthorized)
 		return
 	}
-	
+
 	var user models.User
 	err := db.Instance.QueryRow("SELECT id, name, email, role FROM users WHERE id = $1", userID).
 		Scan(&user.ID, &user.Name, &user.Email, &user.Role)
-		
+
 	if err != nil {
 		http.Error(w, "Usuário não encontrado", http.StatusNotFound)
 		return

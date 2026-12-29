@@ -7,7 +7,7 @@ type User struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Email     string    `json:"email"`
-	Password  string    `json:"password"` // should not be returned in API usually, but needed for DB
+	Password  string    `json:"-"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -36,7 +36,7 @@ type SchemaCollection struct {
 	ID        string         `json:"id"`
 	Name      string         `json:"name"`
 	Slug      string         `json:"slug"`
-	Icon      *string        `json:"icon"` // pointer since it can be null
+	Icon      *string        `json:"icon"`     // pointer since it can be null
 	Metadata  *string        `json:"metadata"` // JSON string for extension settings (e.g., publications)
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
@@ -44,15 +44,15 @@ type SchemaCollection struct {
 }
 
 type SchemaField struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Label        string    `json:"label"`
-	Type         string    `json:"type"`
-	Required     bool      `json:"required"`
-	CollectionID string    `json:"collection_id"`
-	Order        int       `json:"order"`
-	RelationTo   *string   `json:"relation_to"` // pointer since it can be null
-	Options      []string  `json:"options,omitempty"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Label        string   `json:"label"`
+	Type         string   `json:"type"`
+	Required     bool     `json:"required"`
+	CollectionID string   `json:"collection_id"`
+	Order        int      `json:"order"`
+	RelationTo   *string  `json:"relation_to"` // pointer since it can be null
+	Options      []string `json:"options,omitempty"`
 }
 
 // Document represents a row of dynamic content belonging to a SchemaCollection

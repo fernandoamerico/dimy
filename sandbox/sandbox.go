@@ -16,12 +16,12 @@ type Sandbox struct {
 // NewSandbox creates a new Sandbox instance with standard APIs injected
 func NewSandbox() *Sandbox {
 	vm := goja.New()
-	
+
 	// Inject basic logging API
 	vm.Set("log", func(msg string) {
 		log.Println("[Plugin Log]:", msg)
 	})
-	
+
 	// Example injection: db queries
 	vm.Set("query", func(sql string) interface{} {
 		// In a real app, this would execute secure SQL
@@ -51,5 +51,5 @@ func (s *Sandbox) RunExtension(code string, isTypeScript bool) (goja.Value, erro
 	}
 
 	// 2. Execute compiled code
-	return s.vm.RunString(string(result.JS))
+	return s.vm.RunString(string(result.Code))
 }

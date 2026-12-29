@@ -3,24 +3,28 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/fernandoamerico/dimy/db"
+	"github.com/google/uuid"
 )
 
 // UploadResponse is returned to the client after a successful upload
@@ -28,11 +32,47 @@ type UploadResponse struct {
 	URL string `json:"url"`
 }
 
-// UploadHandler handles file uploads and routes them to local storage or Cloudflare R2
+// uploadTypes maps the accepted extensions to the Content-Type we store and
+// serve. The client's Content-Type is ignored, and HTML or scripts never pass.
+var uploadTypes = map[string]string{
+	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
+	".webp": "image/webp", ".jfif": "image/jpeg", ".bmp": "image/bmp", ".avif": "image/avif", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+	".pdf": "application/pdf", ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg",
+	".doc":  "application/msword",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xls":  "application/vnd.ms-excel",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".ppt":  "application/vnd.ms-powerpoint",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+var unsafeChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// maxUploadBytes is UPLOAD_MAX_MB, 25 MB by default.
+func maxUploadBytes() int64 {
+	if mb, err := strconv.ParseInt(os.Getenv("UPLOAD_MAX_MB"), 10, 64); err == nil && mb > 0 {
+		return mb << 20
+	}
+	return 25 << 20
+}
+
+// UploadDir is where local uploads live. Mount a volume here to keep them.
+func UploadDir() string {
+	if dir := os.Getenv("UPLOAD_DIR"); dir != "" {
+		return dir
+	}
+	return "./frontend/public/uploads"
+}
+
+// UploadHandler handles file uploads and routes them to local storage, R2 or Supabase
 func UploadHandler(w http.ResponseWriter, r *http.Request) {
-	// 1. Parse multipart form
-	err := r.ParseMultipartForm(10 << 20) // 10 MB limit
-	if err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes())
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			http.Error(w, "Arquivo grande demais", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "Unable to parse form", http.StatusBadRequest)
 		return
 	}
@@ -44,21 +84,25 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	// 2. Generate a unique filename
-	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), strings.ReplaceAll(header.Filename, " ", "_"))
-	mimeType := header.Header.Get("Content-Type")
-	fileSize := header.Size
+	ext := strings.ToLower(filepath.Ext(header.Filename))
+	mimeType, allowed := uploadTypes[ext]
+	if !allowed {
+		http.Error(w, "Tipo de arquivo não permitido", http.StatusUnsupportedMediaType)
+		return
+	}
+	filename := fmt.Sprintf("%d_%s", time.Now().UnixNano(), unsafeChars.ReplaceAllString(header.Filename, "_"))
 
 	var dimensions string
 	if strings.HasPrefix(mimeType, "image/") {
-		if img, _, err := image.Decode(file); err == nil {
-			bounds := img.Bounds()
-			dimensions = fmt.Sprintf("%dx%d", bounds.Dx(), bounds.Dy())
+		if cfg, _, err := image.DecodeConfig(file); err == nil {
+			dimensions = fmt.Sprintf("%dx%d", cfg.Width, cfg.Height)
 		}
-		file.Seek(0, io.SeekStart) // reset seek
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			http.Error(w, "Unable to read file", http.StatusInternalServerError)
+			return
+		}
 	}
 
-	// 3. Check if extensions are enabled
 	var r2Enabled bool
 	db.Instance.QueryRow("SELECT enabled FROM extensions WHERE id = 'cloudflare_r2'").Scan(&r2Enabled)
 
@@ -68,37 +112,27 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 	var fileURL string
 	var errUpload error
 
-	if r2Enabled {
-		// 4a. Upload to Cloudflare R2
-		fileURL, errUpload = uploadToR2(r.Context(), file, filename, header.Header.Get("Content-Type"))
-		if errUpload != nil {
-			http.Error(w, "Failed to upload to R2: "+errUpload.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else if supabaseEnabled {
-		// 4b. Upload to Supabase Storage
-		fileURL, errUpload = uploadToSupabase(file, filename, header.Header.Get("Content-Type"))
-		if errUpload != nil {
-			http.Error(w, "Failed to upload to Supabase: "+errUpload.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else {
-		// 4c. Upload to Local Storage
+	switch {
+	case r2Enabled:
+		fileURL, errUpload = uploadToR2(r.Context(), file, filename, mimeType)
+	case supabaseEnabled:
+		fileURL, errUpload = uploadToSupabase(file, filename, mimeType)
+	default:
 		fileURL, errUpload = uploadToLocal(file, filename)
-		if errUpload != nil {
-			http.Error(w, "Failed to save locally: "+errUpload.Error(), http.StatusInternalServerError)
-			return
-		}
+	}
+	if errUpload != nil {
+		log.Println("upload failed:", errUpload)
+		http.Error(w, "Falha ao salvar o arquivo", http.StatusInternalServerError)
+		return
 	}
 
-	// 5. Save to media_files table
 	mediaID := uuid.New().String()
 	_, errDb := db.Instance.Exec(`INSERT INTO media_files 
 		(id, name, filename, url, size, mime_type, dimensions, alt, comment) 
 		VALUES ($1, $2, $3, $4, $5, $6, $7, '', '')`,
-		mediaID, header.Filename, filename, fileURL, fileSize, mimeType, dimensions)
+		mediaID, header.Filename, filename, fileURL, header.Size, mimeType, dimensions)
 	if errDb != nil {
-		fmt.Println("Warning: Failed to save media_files record:", errDb)
+		log.Println("Warning: Failed to save media_files record:", errDb)
 	}
 
 	w.WriteHeader(http.StatusOK)
@@ -106,12 +140,11 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func uploadToLocal(file io.Reader, filename string) (string, error) {
-	uploadDir := "./frontend/public/uploads"
-	if err := os.MkdirAll(uploadDir, 0755); err != nil {
+	if err := os.MkdirAll(UploadDir(), 0755); err != nil {
 		return "", err
 	}
 
-	dst, err := os.Create(filepath.Join(uploadDir, filename))
+	dst, err := os.Create(filepath.Join(UploadDir(), filename))
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +154,7 @@ func uploadToLocal(file io.Reader, filename string) (string, error) {
 		return "", err
 	}
 
-	return "/uploads/" + filename, nil
+	return "/uploads/" + filename, dst.Close()
 }
 
 func uploadToR2(ctx context.Context, file io.Reader, filename string, contentType string) (string, error) {
@@ -263,7 +296,7 @@ func uploadToSupabase(file io.Reader, filename string, contentType string) (stri
 
 	// Supabase public URL format: {supabaseUrl}/storage/v1/object/public/{bucketName}/{filename}
 	publicUrl := fmt.Sprintf("%s/storage/v1/object/public/%s/%s", supabaseUrl, bucketName, filename)
-	
+
 	return publicUrl, nil
 }
 
@@ -286,7 +319,7 @@ func TestSupabaseConnectionHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	supabaseUrl := strings.TrimRight(payload.URL, "/")
-	
+
 	// Test by getting bucket details
 	testUrl := fmt.Sprintf("%s/storage/v1/bucket/%s", supabaseUrl, payload.BucketName)
 
@@ -352,12 +385,12 @@ func TestR2ConnectionHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := s3.NewFromConfig(cfg)
-	
+
 	// Test by checking bucket existence / getting bucket location
 	_, err = client.HeadBucket(r.Context(), &s3.HeadBucketInput{
 		Bucket: aws.String(payload.BucketName),
 	})
-	
+
 	if err != nil {
 		http.Error(w, "Erro de conexão com o bucket R2: "+err.Error(), http.StatusBadGateway)
 		return

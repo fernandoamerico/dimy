@@ -509,7 +509,7 @@ export function PageBuilder({
                   value={formData.title || ''}
                   readOnly={!canEdit}
                   onChange={(e) => handleChange('title', e.target.value)}
-                  onBlur={() => canEdit && handleSavePage('draft')}
+                  onBlur={() => canEdit && handleSavePage(formData.status === 'published' ? 'publish' : 'draft')}
                   className="w-full px-3 py-2 bg-gray-50 dark:bg-neutral-950 border border-gray-200 dark:border-neutral-700 rounded-lg text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-colors"
                 />
               </div>
@@ -523,7 +523,7 @@ export function PageBuilder({
                     const formatted = e.target.value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\-]+/g, '-');
                     handleChange('slug', formatted);
                   }}
-                  onBlur={() => canEdit && handleSavePage('draft')}
+                  onBlur={() => canEdit && handleSavePage(formData.status === 'published' ? 'publish' : 'draft')}
                   className="w-full px-3 py-2 bg-gray-50 dark:bg-neutral-950 border border-gray-200 dark:border-neutral-700 rounded-lg text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 transition-colors font-mono"
                 />
               </div>

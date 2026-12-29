@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -76,8 +75,11 @@ func GetSystemStatusHandler(w http.ResponseWriter, r *http.Request) {
 
 	// 3. Check Updates (GitHub)
 	status.Update.CurrentVersion = version.Version
-	url := fmt.Sprintf("https://api.github.com/repos/fernandoamerico/dimy/releases/latest")
-	resp, err := http.Get(url)
+	url := "https://api.github.com/repos/" + repoName + "/releases/latest"
+	resp, err := githubClient.Get(url)
+	if err == nil {
+		defer resp.Body.Close()
+	}
 	if err == nil && resp.StatusCode == http.StatusOK {
 		var release GitHubRelease
 		if err := json.NewDecoder(resp.Body).Decode(&release); err == nil {
@@ -88,7 +90,6 @@ func GetSystemStatusHandler(w http.ResponseWriter, r *http.Request) {
 				status.Update.HasUpdate = true
 			}
 		}
-		resp.Body.Close()
 	}
 
 	w.Header().Set("Content-Type", "application/json")

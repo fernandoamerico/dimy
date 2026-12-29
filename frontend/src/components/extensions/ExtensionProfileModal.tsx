@@ -277,7 +277,7 @@ export function ExtensionProfileModal({ extension, localStatus, onClose, onRefre
                     </div>
                   )}
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Senha do Administrador</label>
+                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Sua senha</label>
                     <input
                       type="password"
                       required

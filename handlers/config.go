@@ -13,7 +13,7 @@ import (
 func GetConfigHandler(w http.ResponseWriter, r *http.Request) {
 	var projectName string
 	err := db.Instance.QueryRow("SELECT value FROM system_configs WHERE key = 'projectName'").Scan(&projectName)
-	
+
 	if err != nil {
 		// If not found, probably not setup yet
 		projectName = "Dimy"
@@ -35,11 +35,21 @@ func GetConfigHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// isStorageKey marks configs that hold or redirect storage credentials.
+func isStorageKey(key string) bool {
+	return strings.HasPrefix(key, "r2_") || strings.HasPrefix(key, "supabase_")
+}
+
 // GetSystemConfigHandler returns a specific config by key
 func GetSystemConfigHandler(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("key")
 	if key == "" {
 		http.Error(w, "Key query param is required", http.StatusBadRequest)
+		return
+	}
+
+	if (key == "r2_access_key" || key == "r2_secret_key" || key == "supabase_storage_key") && r.Context().Value("user_role") != "admin" {
+		http.Error(w, "Acesso negado: Cargo insuficiente", http.StatusForbidden)
 		return
 	}
 
@@ -68,6 +78,11 @@ func SetSystemConfigHandler(w http.ResponseWriter, r *http.Request) {
 
 	if payload.Key == "" {
 		http.Error(w, "Key is required", http.StatusBadRequest)
+		return
+	}
+
+	if role := r.Context().Value("user_role"); isStorageKey(payload.Key) && role != "admin" && role != "it_manager" {
+		http.Error(w, "Acesso negado: Cargo insuficiente", http.StatusForbidden)
 		return
 	}
 

@@ -37,10 +37,10 @@ func GetApiKeysHandler(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&k.ID, &k.Name, &k.Role, &k.Active, &createdAt, &updatedAt); err != nil {
 			continue
 		}
-		
+
 		k.CreatedAt = parseDate(createdAt)
 		k.UpdatedAt = parseDate(updatedAt)
-		
+
 		keys = append(keys, k)
 	}
 

@@ -4,7 +4,7 @@ import (
 	"embed"
 	"log"
 	"os"
-	
+
 	"github.com/fernandoamerico/dimy/api"
 	"github.com/fernandoamerico/dimy/db"
 )
@@ -28,7 +28,7 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	
+
 	err = api.StartServer(port, frontendFS)
 	if err != nil {
 		log.Fatalf("Server failed: %v", err)

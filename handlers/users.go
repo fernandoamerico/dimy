@@ -4,13 +4,28 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/fernandoamerico/dimy/db"
 	"github.com/fernandoamerico/dimy/models"
 )
+
+var userRoles = map[string]bool{"admin": true, "manager": true, "it_manager": true, "auditor": true}
+
+// checkRole rejects unknown roles and stops non-admins from granting admin.
+func checkRole(w http.ResponseWriter, r *http.Request, role string) bool {
+	if !userRoles[role] {
+		http.Error(w, "Cargo inválido", http.StatusBadRequest)
+		return false
+	}
+	if role == "admin" && r.Context().Value("user_role") != "admin" {
+		http.Error(w, "Apenas administradores podem conceder o cargo de administrador", http.StatusForbidden)
+		return false
+	}
+	return true
+}
 
 // ListUsersHandler returns all users in the system
 func ListUsersHandler(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +69,14 @@ func CreateUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !checkRole(w, r, payload.Role) {
+		return
+	}
+	if len(payload.Password) < 8 {
+		http.Error(w, "A senha deve ter pelo menos 8 caracteres", http.StatusBadRequest)
+		return
+	}
+
 	// Verify if email already exists
 	var count int
 	err := db.Instance.QueryRow("SELECT COUNT(*) FROM users WHERE email = $1", payload.Email).Scan(&count)
@@ -72,7 +95,7 @@ func CreateUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := "usr_" + time.Now().UTC().Format("20060102150405")
+	userID := "usr_" + uuid.NewString()
 	_, err = db.Instance.Exec(
 		"INSERT INTO users (id, name, email, password, role, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
 		userID, payload.Name, payload.Email, string(hashedPassword), payload.Role,
@@ -111,6 +134,14 @@ func UpdateUserHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !checkRole(w, r, payload.Role) {
+		return
+	}
+	if payload.Password != "" && len(payload.Password) < 8 {
+		http.Error(w, "A senha deve ter pelo menos 8 caracteres", http.StatusBadRequest)
+		return
+	}
+
 	// Check if user exists
 	var currentRole string
 	err := db.Instance.QueryRow("SELECT role FROM users WHERE id = $1", userID).Scan(&currentRole)
@@ -128,6 +159,14 @@ func UpdateUserHandler(w http.ResponseWriter, r *http.Request) {
 	if currentRole == "admin" && loggedInUserRole != "admin" {
 		http.Error(w, "Você não tem permissão para editar um administrador", http.StatusForbidden)
 		return
+	}
+
+	if currentRole == "admin" && payload.Role != "admin" {
+		var admins int
+		if err := db.Instance.QueryRow("SELECT COUNT(*) FROM users WHERE role = 'admin'").Scan(&admins); err != nil || admins <= 1 {
+			http.Error(w, "O sistema precisa de pelo menos um administrador", http.StatusConflict)
+			return
+		}
 	}
 
 	if payload.Password != "" {
@@ -182,7 +221,7 @@ func DeleteUserHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	
+
 	loggedInUserRole := r.Context().Value("user_role").(string)
 	if currentRole == "admin" && loggedInUserRole != "admin" {
 		http.Error(w, "Você não tem permissão para excluir um administrador", http.StatusForbidden)
